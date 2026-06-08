@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VibeSync - チームWタイムライン可視化</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome (Icons) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- MSAL.js for Outlook Integration -->
+    <script src="https://alcdn.msauth.net/browser/2.35.0/js/msal-browser.min.js"></script>
+    <!-- Main Style -->
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Main Header -->
+        <header class="main-header">
+            <div class="logo-area">
+                <i class="fa-solid fa-people-group logo-icon"></i>
+                <div class="logo-text">
+                    <h1>VibeSync</h1>
+                    <span class="sub-logo">チームWタイムライン＆バイブス可視化</span>
+                </div>
+            </div>
+            
+            <!-- Quick Dashboard (Global status) -->
+            <div class="global-status-panel">
+                <div class="status-pill" id="global-vibe-pill">
+                    <span class="pill-label">全体のバイブス:</span>
+                    <span class="pill-value" id="global-vibe-val">🚀 ノリノリ</span>
+                </div>
+                <div class="status-pill alert-pill hidden" id="global-alert-pill">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span id="global-alert-count">0</span>件の報告アラートあり
+                </div>
+            </div>
+
+            <!-- Header Action buttons -->
+            <div class="header-actions">
+                <!-- MS Graph Login -->
+                <button id="ms-login-btn" class="btn btn-outlook btn-sm">
+                    <i class="fa-brands fa-microsoft"></i>
+                    <span id="ms-login-text">Outlook連携</span>
+                </button>
+                <div id="ms-user-info" class="ms-user hidden">
+                    <i class="fa-regular fa-calendar-check"></i>
+                    <span id="ms-user-name">同期中</span>
+                    <button id="ms-logout-btn" title="サインアウト"><i class="fa-solid fa-right-from-bracket"></i></button>
+                </div>
+
+                <!-- Theme Toggle -->
+                <button id="theme-toggle-btn" class="icon-btn" title="テーマ切り替え">
+                    <i class="fa-solid fa-moon"></i>
+                </button>
+
+                <!-- Data Actions -->
+                <button id="export-btn" class="btn btn-outline btn-sm" title="データをJSONで保存">
+                    <i class="fa-solid fa-file-export"></i> エクスポート
+                </button>
+                <button id="import-btn" class="btn btn-outline btn-sm" title="JSONデータを読み込む">
+                    <i class="fa-solid fa-file-import"></i> インポート
+                </button>
+                <input type="file" id="import-file-input" accept=".json" class="hidden">
+            </div>
+        </header>
+
+        <!-- Main Workspace Layout (Sidebar + Timelines) -->
+        <div class="workspace-layout">
+            <!-- LEFT COLUMN: Member Sidebar -->
+            <aside class="member-sidebar-card">
+                <div class="sidebar-header-title">
+                    <h3>👥 チームメンバー</h3>
+                    <button id="open-member-modal-btn" class="btn-circle-add" title="メンバーを追加"><i class="fa-solid fa-plus"></i></button>
+                </div>
+                <div class="member-list-container" id="member-list-container">
+                    <!-- Rendered by app.js: Member list items -->
+                </div>
+            </aside>
+
+            <!-- RIGHT COLUMN: Timelines & Widgets -->
+            <div class="main-timeline-content">
+                <!-- Summary Widgets -->
+                <section class="summary-widgets">
+                    <div class="widget-card widget-time">
+                        <div class="widget-header">
+                            <span class="widget-title">累計作業時間 (今週)</span>
+                            <i class="fa-regular fa-clock widget-icon"></i>
+                        </div>
+                        <div class="widget-body">
+                            <span class="widget-value" id="total-hours-val">0.0</span>
+                            <span class="widget-unit">時間</span>
+                        </div>
+                        <div class="widget-footer">
+                            <span class="text-muted">表示メンバーの合計</span>
+                        </div>
+                    </div>
+
+                    <div class="widget-card widget-focus">
+                        <div class="widget-header">
+                            <span class="widget-title">現在のフォーカス度</span>
+                            <i class="fa-solid fa-bolt widget-icon"></i>
+                        </div>
+                        <div class="widget-body">
+                            <div class="focus-meter-container">
+                                <input type="range" id="focus-range" min="1" max="5" value="3" class="slider-meter">
+                                <div class="focus-labels">
+                                    <span>💤</span>
+                                    <span>地道</span>
+                                    <span>🚀</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="widget-card widget-actions-card">
+                        <div class="widget-header">
+                            <span class="widget-title">報告アクション</span>
+                            <i class="fa-solid fa-paper-plane widget-icon"></i>
+                        </div>
+                        <div class="widget-body btn-group-vertical">
+                            <button id="open-report-btn" class="btn btn-primary btn-block">
+                                <i class="fa-solid fa-file-lines"></i> Teams/Outlook 報告用コピー
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 1. UPPER VIEW: Today's Timeline (Micro View, Hourly Grid) -->
+                <section class="gantt-section micro-section">
+                    <div class="section-header">
+                        <div class="title-desc">
+                            <h2>🕒 今日の活動タイムライン (ミクロビュー)</h2>
+                            <p class="subtitle">1日の時間枠（Outlook予定表やタイマーから今日の詳細を反映）</p>
+                        </div>
+                        <div class="section-actions">
+                            <button id="add-activity-btn" class="btn btn-primary btn-sm">
+                                <i class="fa-solid fa-plus"></i> 今日の活動を追加
+                            </button>
+                            <div class="date-display">
+                                <button id="prev-day-btn" class="icon-btn btn-sm"><i class="fa-solid fa-chevron-left"></i></button>
+                                <span id="micro-date-label">2026年 6月 8日 (月)</span>
+                                <button id="next-day-btn" class="icon-btn btn-sm"><i class="fa-solid fa-chevron-right"></i></button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="timeline-container-card">
+                        <div class="timeline-wrapper" id="micro-timeline-wrapper">
+                            <!-- Rendered by app.js: Left Activity Names, Right 24h Grid -->
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. LOWER VIEW: Project Gantt Chart (Macro View, Daily Grid) -->
+                <section class="gantt-section macro-section">
+                    <div class="section-header">
+                        <div class="title-desc">
+                            <h2>📊 プロジェクト全体ガント (マクロビュー)</h2>
+                            <p class="subtitle">全体スケジュール（MS Projectから同期または手動で予定を管理）</p>
+                        </div>
+                        <div class="section-actions">
+                            <button id="add-macro-task-btn" class="btn btn-primary btn-sm">
+                                <i class="fa-solid fa-plus"></i> 新規タスク追加
+                            </button>
+                            <div class="timeline-nav">
+                                <button id="prev-week-btn" class="icon-btn btn-sm"><i class="fa-solid fa-chevron-left"></i></button>
+                                <span id="macro-timeline-range-label">2026年 6月</span>
+                                <button id="next-week-btn" class="icon-btn btn-sm"><i class="fa-solid fa-chevron-right"></i></button>
+                                <button id="today-btn" class="btn btn-outline btn-sm">今日</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="timeline-container-card">
+                        <div class="timeline-wrapper" id="macro-timeline-wrapper">
+                            <!-- Rendered by app.js: Left Project Tasks, Right Daily Grid -->
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Bottom Area: Drop zone & Technical Hardships -->
+                <section class="bottom-tools-grid">
+                    <!-- Outlook ICS Dropzone -->
+                    <div class="tool-card outlook-dropzone" id="ics-dropzone">
+                        <div class="dropzone-content">
+                            <i class="fa-regular fa-calendar-plus drop-icon"></i>
+                            <h3>① Outlook 予定表をドロップ (.ics)</h3>
+                            <p class="drop-desc">Outlook予定表から出力した <code>.ics</code> ファイルをドロップし、現在選択中のメンバーの今日の活動タイムライン（上段）へ自動反映します。</p>
+                            <span class="or-divider">または</span>
+                            <button class="btn btn-outline btn-sm" onclick="document.getElementById('ics-file-input').click()">ファイルを選択</button>
+                            <input type="file" id="ics-file-input" accept=".ics" class="hidden">
+                        </div>
+                    </div>
+
+                    <!-- MS Project Dropzone -->
+                    <div class="tool-card project-dropzone" id="msproject-dropzone">
+                        <div class="dropzone-content">
+                            <i class="fa-solid fa-diagram-project drop-icon icon-project"></i>
+                            <h3>② MS Project 計画をドロップ (.xml / .csv)</h3>
+                            <p class="drop-desc">MS Projectから出力した <code>XML</code> または <code>CSV / Excel</code> ファイルをドロップし、全体ガント（下段）へ計画を同期します。</p>
+                            <span class="or-divider">または</span>
+                            <button class="btn btn-outline btn-sm" onclick="document.getElementById('msproject-file-input').click()">ファイルを選択</button>
+                            <input type="file" id="msproject-file-input" accept=".xml,.csv" class="hidden">
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modals -->
+
+    <!-- 1. Macro Task Edit Modal (For Project Tasks - Lower View) -->
+    <div id="macro-task-modal" class="modal">
+        <div class="modal-content" style="max-height: 90vh; overflow-y: auto;">
+            <div class="modal-header">
+                <h3 id="macro-modal-title">マクロタスク編集</h3>
+                <span class="close-btn" id="close-macro-modal">&times;</span>
+            </div>
+            <form id="macro-task-form">
+                <input type="hidden" id="macro-task-id">
+                <div class="form-group">
+                    <label for="macro-task-title">タスク名</label>
+                    <input type="text" id="macro-task-title" required placeholder="例：Outlook連携APIの実装">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="macro-task-member">担当メンバー</label>
+                        <select id="macro-task-member" required>
+                            <!-- Options generated dynamically -->
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="macro-task-status">進捗ステータス</label>
+                        <select id="macro-task-status">
+                            <option value="todo">未着手</option>
+                            <option value="progress">進行中</option>
+                            <option value="done">完了</option>
+                            <option value="hold">保留</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="macro-task-start">開始予定日</label>
+                        <input type="date" id="macro-task-start" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="macro-task-end">終了予定日</label>
+                        <input type="date" id="macro-task-end" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="macro-task-vibe">感情ステータス (Vibe)</label>
+                        <select id="macro-task-vibe">
+                            <option value="🚀">🚀 ノリノリ（爆速）</option>
+                            <option value="🛠️">🛠️ 地道（コーディング中）</option>
+                            <option value="🌀">🌀 沼り中（苦戦）</option>
+                            <option value="☕">☕ 休憩・ドキュメント整理</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="macro-task-planned">予定工数 (時間)</label>
+                        <input type="number" id="macro-task-planned" min="0" step="0.5" value="10">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="macro-task-difficulty">技術的難易度</label>
+                        <div class="rating-stars" id="macro-difficulty-stars">
+                            <input type="radio" name="macro-difficulty" id="mstar5" value="5"><label for="mstar5">🔥</label>
+                            <input type="radio" name="macro-difficulty" id="mstar4" value="4"><label for="mstar4">🔥</label>
+                            <input type="radio" name="macro-difficulty" id="mstar3" value="3" checked><label for="mstar3">🔥</label>
+                            <input type="radio" name="macro-difficulty" id="mstar2" value="2"><label for="mstar2">🔥</label>
+                            <input type="radio" name="macro-difficulty" id="mstar1" value="1"><label for="mstar1">🔥</label>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="macro-task-swamp">現在の沼り度</label>
+                        <div class="rating-stars" id="macro-swamp-stars">
+                            <input type="radio" name="macro-swamp" id="mswamp5" value="5"><label for="mswamp5">🌀</label>
+                            <input type="radio" name="macro-swamp" id="mswamp4" value="4"><label for="mswamp4">🌀</label>
+                            <input type="radio" name="macro-swamp" id="mswamp3" value="3"><label for="mswamp3">🌀</label>
+                            <input type="radio" name="macro-swamp" id="mswamp2" value="2"><label for="mswamp2">🌀</label>
+                            <input type="radio" name="macro-swamp" id="mswamp1" value="1" checked><label for="mswamp1">🌀</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="macro-task-actual">紐付き実績工数 (時間)</label>
+                    <input type="number" id="macro-task-actual" readonly class="readonly-input" title="活動タイムライン（上段）からの自動計算値">
+                </div>
+                <div class="form-group">
+                    <label for="macro-task-tech">技術的な記述 (専門用語など)</label>
+                    <input type="text" id="macro-task-tech" placeholder="例：WebAuthn認証の実装、Redisレプリケーション調整">
+                </div>
+                <div class="form-group">
+                    <label for="macro-task-trans">非エンジニア向け「難所翻訳」</label>
+                    <textarea id="macro-task-trans" rows="2" placeholder="例：スマホの指紋認証のように手軽にサインインできる仕組みを作っています。複数端末で同期を取るのが複雑で調整中です。"></textarea>
+                </div>
+                
+                <!-- Comments Area (Task chat) -->
+                <div class="modal-comment-section">
+                    <h4>💬 コメント・対話ログ</h4>
+                    <div class="comment-log-container" id="macro-comment-log">
+                        <!-- Rendered by app.js -->
+                    </div>
+                    <div class="comment-input-area">
+                        <select id="macro-comment-author" class="comment-author-select" title="投稿者を選択">
+                            <!-- Generated dynamically -->
+                        </select>
+                        <input type="text" id="macro-comment-input" class="comment-input-field" placeholder="進捗メモや上長からのフィードバックを入力...">
+                        <button type="button" class="btn btn-primary btn-sm" id="macro-comment-submit-btn">送信</button>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" id="delete-macro-btn" class="btn btn-danger hidden">削除</button>
+                    <div class="right-buttons">
+                        <button type="button" class="btn btn-outline" id="cancel-macro-btn">キャンセル</button>
+                        <button type="submit" class="btn btn-primary">保存</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 2. Today's Activity Edit Modal (For Day-Level Activities - Upper View) -->
+    <div id="activity-modal" class="modal">
+        <div class="modal-content" style="max-height: 90vh; overflow-y: auto;">
+            <div class="modal-header">
+                <h3 id="activity-modal-title">今日の活動追加</h3>
+                <span class="close-btn" id="close-activity-modal">&times;</span>
+            </div>
+            <form id="activity-form">
+                <input type="hidden" id="activity-id">
+                <div class="form-group">
+                    <label for="activity-title">活動名 (予定名)</label>
+                    <input type="text" id="activity-title" required placeholder="例：〇〇機能の不具合デバッグ、進捗報告会議">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="activity-member">担当メンバー</label>
+                        <select id="activity-member" required>
+                            <!-- Options generated dynamically -->
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="activity-date">活動日</label>
+                        <input type="date" id="activity-date" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="activity-start-time">開始時刻</label>
+                        <input type="time" id="activity-start-time" required value="09:00">
+                    </div>
+                    <div class="form-group">
+                        <label for="activity-end-time">終了時刻</label>
+                        <input type="time" id="activity-end-time" required value="10:30">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="activity-link">🔗 紐付け先プロジェクトタスク (下段のタスク)</label>
+                    <select id="activity-link" required>
+                        <option value="">-- プロジェクトタスクを選択してください --</option>
+                        <!-- Options generated dynamically -->
+                    </select>
+                    <span class="input-tip">※紐付けると、下段タスクの実績時間に活動時間が自動加算されます。</span>
+                </div>
+                <div class="form-group">
+                    <label for="activity-hours-val">所要時間 (自動計算)</label>
+                    <div class="actual-hours-input-group">
+                        <input type="number" id="activity-hours-val" readonly class="readonly-input" value="1.5">
+                        <button type="button" id="activity-timer-btn" class="btn btn-outline" title="タイマー計測"><i class="fa-solid fa-play"></i></button>
+                    </div>
+                </div>
+
+                <!-- Comments Area (Activity chat) -->
+                <div class="modal-comment-section">
+                    <h4>💬 コメント・対話ログ</h4>
+                    <div class="comment-log-container" id="activity-comment-log">
+                        <!-- Rendered by app.js -->
+                    </div>
+                    <div class="comment-input-area">
+                        <select id="activity-comment-author" class="comment-author-select" title="投稿者を選択">
+                            <!-- Generated dynamically -->
+                        </select>
+                        <input type="text" id="activity-comment-input" class="comment-input-field" placeholder="コメントを入力...">
+                        <button type="button" class="btn btn-primary btn-sm" id="activity-comment-submit-btn">送信</button>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" id="delete-activity-btn" class="btn btn-danger hidden">削除</button>
+                    <div class="right-buttons">
+                        <button type="button" class="btn btn-outline" id="cancel-activity-btn">キャンセル</button>
+                        <button type="submit" class="btn btn-primary">保存</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 3. Member Add Modal -->
+    <div id="member-modal" class="modal">
+        <div class="modal-content" style="max-width: 400px;">
+            <div class="modal-header">
+                <h3>👥 メンバーを追加</h3>
+                <span class="close-btn" id="close-member-modal">&times;</span>
+            </div>
+            <form id="member-form">
+                <div class="form-group">
+                    <label for="member-name">メンバー名</label>
+                    <input type="text" id="member-name" required placeholder="例：山田 太郎">
+                </div>
+                <div class="form-group">
+                    <label for="member-color">アバターカラー</label>
+                    <select id="member-color">
+                        <option value="#0078d4">Outlook ブルー</option>
+                        <option value="#107c41">Project グリーン</option>
+                        <option value="#8660a9">Teams パープル</option>
+                        <option value="#d83b01">Office オレンジ</option>
+                        <option value="#a80000">レッド</option>
+                        <option value="#e3008c">マゼンタ</option>
+                        <option value="#008272">ティール</option>
+                    </select>
+                </div>
+                <div class="modal-footer">
+                    <div style="flex-grow: 1;"></div>
+                    <button type="button" class="btn btn-outline" id="cancel-member-btn" style="margin-right: 8px;">キャンセル</button>
+                    <button type="submit" class="btn btn-primary">追加</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 4. 10-Hour Alert / Conversation Dialog -->
+    <div id="alert-modal" class="modal">
+        <div class="modal-content border-alert">
+            <div class="modal-header header-alert">
+                <h3><i class="fa-solid fa-triangle-exclamation"></i> 上長報告アラート（10時間経過）</h3>
+                <span class="close-btn" id="close-alert-modal">&times;</span>
+            </div>
+            <div class="modal-body">
+                <p class="alert-intro">このプロジェクトタスクは<strong>10時間以上</strong>経過しています。一人で抱え込まず、上長やメンバーに現状を相談する機会（オフラインコミュニケーション）を作りましょう！</p>
+                
+                <div class="alert-task-details">
+                    <h4 id="alert-task-name">タスク名</h4>
+                    <div class="alert-meta-grid">
+                        <div><strong>経過時間:</strong> <span id="alert-task-hours">12.5</span> 時間</div>
+                        <div><strong>難易度:</strong> <span id="alert-task-diff">🔥3</span></div>
+                        <div><strong>感情:</strong> <span id="alert-task-vibe">🌀 沼り中</span></div>
+                    </div>
+                </div>
+
+                <div class="agenda-box">
+                    <h5>🗣&nbsp; 上長・チームへの相談アジェンダ案</h5>
+                    <p class="agenda-desc">以下の項目を切り口に、口頭やTeams等で相談してみましょう。右下のボタンからテキストをコピーできます。</p>
+                    <textarea id="alert-agenda-text" class="agenda-textarea" readonly></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" id="close-alert-btn">閉じる</button>
+                <button type="button" class="btn btn-primary" id="copy-agenda-btn">
+                    <i class="fa-solid fa-copy"></i> コピペ用テキストをコピー
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. Reports Generator Modal -->
+    <div id="report-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-file-export"></i> Teams/Outlook 報告ジェネレーター</h3>
+                <span class="close-btn" id="close-report-modal">&times;</span>
+            </div>
+            <div class="modal-body">
+                <p>現在のタスクや進捗から、チャットやメールに貼り付けられる報告書を自動生成しました。</p>
+                <div class="form-group">
+                    <label for="report-format">出力フォーマット</label>
+                    <select id="report-format">
+                        <option value="markdown">Markdown形式 (Teams等向け)</option>
+                        <option value="text">プレーンテキスト形式 (メール・Outlook予定表等向け)</option>
+                    </select>
+                </div>
+                <div class="agenda-box">
+                    <textarea id="report-output-text" class="report-textarea" readonly></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" id="close-report-btn">閉じる</button>
+                <button type="button" class="btn btn-primary" id="copy-report-btn">
+                    <i class="fa-solid fa-copy"></i> レポートをコピー
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification (Popup alert) -->
+    <div id="toast" class="toast hidden">コピーしました！</div>
+
+    <!-- Main Logic Script -->
+    <script src="app.js"></script>
+</body>
+</html>

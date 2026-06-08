@@ -1,0 +1,12 @@
+# Local history / Logs
+*.log
+.gemini/
+.vercel/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDES
+.vscode/
+.idea/
