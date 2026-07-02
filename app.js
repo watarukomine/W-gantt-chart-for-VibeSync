@@ -37,6 +37,19 @@ let state = {
     timerInterval: null
 };
 
+// ----------------------------------------------------
+// Cloud (Firebase) team sync state
+// ----------------------------------------------------
+let cloudMode = false;       // true once a Firestore team is actively hydrated
+let cloudInitialized = false; // guards one-time timeline positioning on first hydration
+let cloudSaveTimer = null;
+
+// Returns the member id representing "you" (the signed-in user's uid in cloud
+// mode, or the fixed demo id "mem-1" when running in local/offline demo mode).
+function myMemberId() {
+    return (cloudMode && window.VibeCloud && VibeCloud.currentUid) ? VibeCloud.currentUid : "mem-1";
+}
+
 // Demo Members
 const demoMembers = [
     { id: "mem-1", name: "あなた (自分)", color: "#0078d4" },
@@ -243,34 +256,101 @@ function formatDate(date) {
 // ----------------------------------------------------
 // Core Initialization
 // ----------------------------------------------------
+// The app no longer auto-loads data on DOMContentLoaded. Instead it waits for
+// team-sync.js to resolve authentication + team membership (cloud mode), or
+// for the user to pick "デモを試す" (demo mode). Either path calls into this
+// file via startDemoMode() / hydrateFromCloud() below, then renderAll().
 document.addEventListener("DOMContentLoaded", () => {
-    loadState();
+    loadLocalPrefs();
     initTheme();
     initEventListeners();
-    
-    // Set Macro timeline to 3 days ago to fit current task context
-    const initialStart = new Date();
-    initialStart.setDate(initialStart.getDate() - 3);
-    state.macroTimelineStart = initialStart;
-    state.microDate = new Date();
+
+    // If Firebase isn't wired up at all (no team-sync.js / no config), fall
+    // back to the classic single-device demo experience automatically.
+    if (!window.VibeCloud) {
+        startDemoMode();
+    }
+});
+
+// Local-only UI preferences (per device, never synced to the team backend)
+function loadLocalPrefs() {
+    let prefs = {};
+    try {
+        prefs = JSON.parse(localStorage.getItem("vibesync_local_prefs") || "{}");
+    } catch (e) {
+        prefs = {};
+    }
+    state.theme = prefs.theme || 'light';
+    state.selectedMemberId = prefs.selectedMemberId || null;
+    return prefs;
+}
+
+function saveLocalPrefs() {
+    localStorage.setItem("vibesync_local_prefs", JSON.stringify({
+        theme: state.theme,
+        selectedMemberId: state.selectedMemberId
+    }));
+}
+
+// Populates state from a Firestore team document and renders. Called by
+// team-sync.js every time the team doc changes (own edits or teammates').
+function hydrateFromCloud(teamData) {
+    cloudMode = true;
+
+    // Preserve this session's own "already alerted" flags across snapshots so
+    // an unrelated remote edit (e.g. a teammate's comment) doesn't re-pop the
+    // 10-hour alert modal that this client already showed once.
+    const prevAlerted = {};
+    state.macroTasks.forEach(t => { if (t.alertTriggered) prevAlerted[t.id] = true; });
+
+    state.members = teamData.members || [];
+    state.macroTasks = (teamData.macroTasks || []).map(t => prevAlerted[t.id] ? { ...t, alertTriggered: true } : t);
+    state.activities = teamData.activities || [];
+    state.comments = teamData.comments || [];
+    state.focusLevel = teamData.focusLevel || 3;
+
+    if (!state.selectedMemberId) {
+        state.selectedMemberId = myMemberId();
+    }
+
+    if (!cloudInitialized) {
+        cloudInitialized = true;
+        const initialStart = new Date();
+        initialStart.setDate(initialStart.getDate() - 3);
+        state.macroTimelineStart = initialStart;
+        state.microDate = new Date();
+    }
 
     calculateActualHours();
     renderAll();
-});
+}
 
-// Load state from LocalStorage
-function loadState() {
+// Called by team-sync.js on sign-out so a second person using the same
+// browser never sees the previous user's in-memory team data.
+function resetCloudState() {
+    cloudMode = false;
+    cloudInitialized = false;
+    state.members = [];
+    state.macroTasks = [];
+    state.activities = [];
+    state.comments = [];
+}
+
+// Classic single-device/offline mode (no Firebase account required). Data is
+// stored only in this browser's LocalStorage, exactly like the original
+// single-user prototype.
+function startDemoMode() {
+    cloudMode = false;
     const savedState = localStorage.getItem("vibesync_team_state");
     if (savedState) {
         try {
             const parsed = JSON.parse(savedState);
             state.members = parsed.members || demoMembers;
-            state.selectedMemberId = parsed.selectedMemberId || "mem-1";
+            state.selectedMemberId = state.selectedMemberId || parsed.selectedMemberId || "mem-1";
             state.macroTasks = parsed.macroTasks || [];
             state.activities = parsed.activities || [];
             state.comments = parsed.comments || [];
             state.focusLevel = parsed.focusLevel || 3;
-            state.theme = parsed.theme || 'light';
         } catch (e) {
             console.error("Failed to parse saved state", e);
             state.members = demoMembers;
@@ -283,12 +363,30 @@ function loadState() {
         state.macroTasks = demoMacroTasks;
         state.activities = demoActivities;
         state.comments = demoComments;
+        state.selectedMemberId = state.selectedMemberId || "mem-1";
         saveState();
     }
+
+    const initialStart = new Date();
+    initialStart.setDate(initialStart.getDate() - 3);
+    state.macroTimelineStart = initialStart;
+    state.microDate = new Date();
+
+    calculateActualHours();
+    renderAll();
 }
 
-// Save state to LocalStorage
+// Persists team data. In cloud mode this pushes (debounced) to Firestore so
+// every team member's browser stays in sync in real time; otherwise it falls
+// back to LocalStorage exactly like the original prototype.
 function saveState() {
+    saveLocalPrefs();
+
+    if (cloudMode) {
+        pushTeamStateDebounced();
+        return;
+    }
+
     localStorage.setItem("vibesync_team_state", JSON.stringify({
         members: state.members,
         selectedMemberId: state.selectedMemberId,
@@ -298,6 +396,21 @@ function saveState() {
         focusLevel: state.focusLevel,
         theme: state.theme
     }));
+}
+
+function pushTeamStateDebounced() {
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(() => {
+        if (window.VibeCloud) {
+            VibeCloud.pushTeamData({
+                members: state.members,
+                macroTasks: state.macroTasks,
+                activities: state.activities,
+                comments: state.comments,
+                focusLevel: state.focusLevel
+            });
+        }
+    }, 400);
 }
 
 // Initialize Theme
@@ -379,7 +492,7 @@ function renderMemberSidebar() {
         
         let deleteBtnHtml = "";
         // デフォルトメンバー (あなた) は削除不可
-        if (m.id !== "mem-1") {
+        if (m.id !== myMemberId()) {
             deleteBtnHtml = `<button class="member-delete-btn" title="メンバーを削除" onclick="event.stopPropagation(); deleteMember('${m.id}')"><i class="fa-solid fa-trash-can"></i></button>`;
         }
 
@@ -407,16 +520,16 @@ function deleteMember(memberId) {
         // メンバー削除
         state.members = state.members.filter(m => m.id !== memberId);
         
-        // タスク・活動の割り当てを「あなた (mem-1)」にフォールバック
+        // タスク・活動の割り当てを「あなた」にフォールバック
         state.macroTasks.forEach(t => {
-            if (t.memberId === memberId) t.memberId = "mem-1";
+            if (t.memberId === memberId) t.memberId = myMemberId();
         });
         state.activities.forEach(a => {
-            if (a.memberId === memberId) a.memberId = "mem-1";
+            if (a.memberId === memberId) a.memberId = myMemberId();
         });
 
         if (state.selectedMemberId === memberId) {
-            state.selectedMemberId = "mem-1";
+            state.selectedMemberId = myMemberId();
         }
         
         calculateActualHours();
@@ -1123,7 +1236,7 @@ function openMacroTaskModal(taskId = null) {
         document.getElementById("macro-task-id").value = "";
         
         // メンバー「全員」を選択している時は、デフォルトを「あなた」にアサイン
-        const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+        const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
         document.getElementById("macro-task-member").value = currentAssign;
 
         document.getElementById("macro-task-start").value = formatDate(new Date());
@@ -1192,7 +1305,7 @@ function openActivityModal(actId = null) {
         deleteBtn.classList.add("hidden");
         document.getElementById("activity-id").value = "";
         
-        const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+        const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
         document.getElementById("activity-member").value = currentAssign;
         document.getElementById("activity-date").value = formatDate(state.microDate);
         
@@ -1425,7 +1538,7 @@ function parseMSProjectXML(xmlText) {
     const parsedTasks = [];
 
     // 現在の選択メンバーIDを取得。全員(All)なら自分(mem-1)に割り振る
-    const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+    const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
 
     for (let i = 0; i < taskNodes.length; i++) {
         const node = taskNodes[i];
@@ -1488,7 +1601,7 @@ function parseMSProjectCSV(csvText) {
     }
 
     const parsedTasks = [];
-    const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+    const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
 
     for (let i = 1; i < lines.length; i++) {
         const line = lines[i].trim();
@@ -1616,7 +1729,7 @@ function importICSData(icsText) {
     let linkedCount = 0;
 
     // 現在の選択メンバー
-    const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+    const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
 
     events.forEach(evt => {
         const start = evt.dtstart;
@@ -1737,7 +1850,7 @@ async function syncOutlookCalendarDirectly() {
             const events = data.value;
             
             let added = 0;
-            const currentAssign = state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId;
+            const currentAssign = state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId;
 
             events.forEach(evt => {
                 const start = new Date(evt.start.dateTime + "Z");
@@ -2071,7 +2184,7 @@ function initEventListeners() {
                 const imported = JSON.parse(event.target.result);
                 if (imported.macroTasks && imported.activities) {
                     state.members = imported.members || demoMembers;
-                    state.selectedMemberId = imported.selectedMemberId || "mem-1";
+                    state.selectedMemberId = imported.selectedMemberId || myMemberId();
                     state.macroTasks = imported.macroTasks;
                     state.activities = imported.activities;
                     state.focusLevel = imported.focusLevel || 3;
@@ -2351,7 +2464,7 @@ function renderComments(type, targetId) {
         opt.value = m.id;
         opt.textContent = m.name;
         // デフォルトでログイン中（または選択中）のメンバーを選択
-        if (m.id === (state.selectedMemberId === "mem-all" ? "mem-1" : state.selectedMemberId)) {
+        if (m.id === (state.selectedMemberId === "mem-all" ? myMemberId() : state.selectedMemberId)) {
             opt.selected = true;
         }
         authorSelect.appendChild(opt);
@@ -2378,7 +2491,7 @@ function renderComments(type, targetId) {
 
     comments.forEach(c => {
         const bubble = document.createElement("div");
-        const isSelf = c.memberId === "mem-1"; // あなた
+        const isSelf = c.memberId === myMemberId(); // あなた
         bubble.className = `comment-bubble ${isSelf ? "self-comment" : ""}`;
 
         const author = state.members.find(m => m.id === c.memberId);

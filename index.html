@@ -16,7 +16,83 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="app-container">
+    <!-- Auth Gate: Login / Signup / Team Create-Join (shown until a team is loaded) -->
+    <div id="auth-gate" class="auth-gate">
+        <div class="auth-card">
+            <div class="auth-logo"><i class="fa-solid fa-people-group"></i> VibeSync</div>
+            <p class="auth-tagline">チームWタイムライン＆バイブス可視化</p>
+
+            <div id="auth-step-loading" class="auth-step">
+                <i class="fa-solid fa-spinner fa-spin"></i> 読み込み中...
+            </div>
+
+            <!-- Step 1: Login / Signup -->
+            <div id="auth-step-login" class="auth-step hidden">
+                <div class="auth-tabs">
+                    <button type="button" class="auth-tab-btn active" data-tab="login">ログイン</button>
+                    <button type="button" class="auth-tab-btn" data-tab="signup">新規登録</button>
+                </div>
+                <form id="login-form" class="auth-form">
+                    <div class="form-group">
+                        <label for="login-email">メールアドレス</label>
+                        <input type="email" id="login-email" required autocomplete="email">
+                    </div>
+                    <div class="form-group">
+                        <label for="login-password">パスワード</label>
+                        <input type="password" id="login-password" required minlength="6" autocomplete="current-password">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">ログイン</button>
+                </form>
+                <form id="signup-form" class="auth-form hidden">
+                    <div class="form-group">
+                        <label for="signup-name">お名前</label>
+                        <input type="text" id="signup-name" required placeholder="例：山田 太郎">
+                    </div>
+                    <div class="form-group">
+                        <label for="signup-email">メールアドレス</label>
+                        <input type="email" id="signup-email" required autocomplete="email">
+                    </div>
+                    <div class="form-group">
+                        <label for="signup-password">パスワード（6文字以上）</label>
+                        <input type="password" id="signup-password" required minlength="6" autocomplete="new-password">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">アカウント作成</button>
+                </form>
+                <div class="auth-divider">または</div>
+                <button type="button" id="demo-mode-btn" class="btn btn-outline btn-block">
+                    <i class="fa-solid fa-flask"></i> デモを試す（ログイン不要・端末内のみ保存）
+                </button>
+                <p id="auth-error" class="auth-error hidden"></p>
+            </div>
+
+            <!-- Step 2: Team setup (create or join) -->
+            <div id="auth-step-team" class="auth-step hidden">
+                <p class="auth-welcome">ようこそ、<span id="auth-user-name"></span> さん</p>
+                <div class="auth-tabs">
+                    <button type="button" class="auth-tab-btn active" data-teamtab="create">チームを作成</button>
+                    <button type="button" class="auth-tab-btn" data-teamtab="join">招待コードで参加</button>
+                </div>
+                <form id="create-team-form" class="auth-form">
+                    <div class="form-group">
+                        <label for="create-team-name">チーム名</label>
+                        <input type="text" id="create-team-name" required placeholder="例：開発部 Wチーム">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">チームを作成</button>
+                </form>
+                <form id="join-team-form" class="auth-form hidden">
+                    <div class="form-group">
+                        <label for="join-team-code">招待コード</label>
+                        <input type="text" id="join-team-code" required placeholder="例：AB12CD" maxlength="8" style="text-transform:uppercase;">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">チームに参加</button>
+                </form>
+                <button type="button" id="team-signout-btn" class="btn btn-outline btn-block auth-signout-btn">サインアウト</button>
+                <p id="team-error" class="auth-error hidden"></p>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container hidden">
         <!-- Main Header -->
         <header class="main-header">
             <div class="logo-area">
@@ -41,6 +117,16 @@
 
             <!-- Header Action buttons -->
             <div class="header-actions">
+                <!-- Cloud Team Info -->
+                <div id="team-info-pill" class="status-pill hidden">
+                    <i class="fa-solid fa-users-rectangle"></i>
+                    <span id="team-name-label">-</span>
+                    <button type="button" id="copy-invite-btn" class="icon-btn btn-sm" title="招待コードをコピーしてメンバーを招待"><i class="fa-regular fa-clone"></i></button>
+                </div>
+                <button id="cloud-signout-btn" class="btn btn-outline btn-sm hidden" title="サインアウト">
+                    <i class="fa-solid fa-right-from-bracket"></i> サインアウト
+                </button>
+
                 <!-- MS Graph Login -->
                 <button id="ms-login-btn" class="btn btn-outlook btn-sm">
                     <i class="fa-brands fa-microsoft"></i>
@@ -505,6 +591,13 @@
 
     <!-- Toast Notification (Popup alert) -->
     <div id="toast" class="toast hidden">コピーしました！</div>
+
+    <!-- Firebase (compat SDK: keeps VibeSync's plain global-script style, no bundler needed) -->
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="team-sync.js"></script>
 
     <!-- Main Logic Script -->
     <script src="app.js"></script>

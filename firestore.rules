@@ -1,0 +1,64 @@
+rules_version = '2';
+
+// VibeSync - Firestore Security Rules
+//
+// Data model:
+//   users/{uid}          -> { teamId, email, displayName }              (owned by that user only)
+//   inviteCodes/{code}    -> { teamId }                                  (readable by any signed-in user, write-once)
+//   teams/{teamId}         -> { name, inviteCode, ownerUid, memberUids,   (readable/writable by team members only)
+//                                members, macroTasks, activities,
+//                                comments, focusLevel, ... }
+//
+// This is intentionally simple (MVP-level) so a small team can run it on
+// Firebase's free Spark plan with no Cloud Functions. Known limitation: when
+// a new user joins via invite code, the rules cannot fully validate that the
+// appended `members` entry only adds themselves (see the join clause below).
+// For a hardened production release, move team creation/joining into a
+// Cloud Function that validates and writes with elevated privileges.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeamMember(teamId) {
+      return isSignedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.memberUids;
+    }
+
+    match /users/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    match /inviteCodes/{code} {
+      // Any signed-in user may resolve a code to a teamId to join a team.
+      allow read: if isSignedIn();
+      // Codes are created once, atomically with the team they point to.
+      allow create: if isSignedIn() && request.resource.data.teamId is string;
+      allow update, delete: if false;
+    }
+
+    match /teams/{teamId} {
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.auth.uid in request.resource.data.memberUids;
+
+      allow read: if isTeamMember(teamId);
+
+      allow update: if isTeamMember(teamId)
+        // OR: a signed-in user who is not yet a member may join by invite
+        // code, but only by appending themselves to memberUids/members -
+        // no other fields may change in that same write.
+        || (
+          isSignedIn()
+          && !(request.auth.uid in resource.data.memberUids)
+          && request.resource.data.memberUids == resource.data.memberUids.concat([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['memberUids', 'members', 'updatedAt', 'updatedBy'])
+        );
+
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+  }
+}

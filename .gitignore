@@ -3,6 +3,10 @@
 .gemini/
 .vercel/
 
+# Firebase CLI local cache
+.firebase/
+firebase-debug.log
+
 # OS files
 .DS_Store
 Thumbs.db
